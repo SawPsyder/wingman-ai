@@ -7,6 +7,7 @@ Skills that legitimately need to change something use a sanctioned capability
 (e.g. ``ctx.tts.set_voice(...)``) instead of mutating config by reference.
 """
 
+import copy
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -1075,8 +1076,12 @@ class SkillTts:
         interrupt: bool = True,
         sound_config=None,
         priority: "SpeechPriority | None" = None,
+        voice: Any = None,
     ) -> bool:
         """Say text in the wingman's voice. True when it was spoken.
+
+        ``voice`` overrides the voice for this line only, without changing the
+        Wingman's configuration or the provider used for concurrent answers.
 
         interrupt=True (default) speaks immediately, cutting off current
         playback; interrupt=False waits for it to finish.
@@ -1090,11 +1095,35 @@ class SkillTts:
         priority overrides ``interrupt``."""
         from api.enums import SpeechPriority
 
+        # Temporary voices belong to this utterance, never to the live Wingman.
+        # Provider creation may await secrets while an answer starts elsewhere.
+        playback_options = {}
+        if voice is not None:
+            from services.provider_factory import ProviderFactory
+
+            config = copy.deepcopy(self._wingman.config)
+            if await self.missing_voices([voice]):
+                return False
+            if apply_voice_to_current_provider(config, voice) is None:
+                return False
+            factory = ProviderFactory(
+                config=config,
+                settings=self._wingman.settings,
+                secret_keeper=self._wingman.secret_keeper,
+                shared_providers=self._wingman._shared_providers,
+                wingman_name=self._wingman.name,
+            )
+            provider = await factory.create_tts([])
+            if provider is None:
+                return False
+            playback_options["tts_provider"] = provider
+
         return await self._wingman.play_to_user(
             text,
             no_interrupt=(not interrupt),
             sound_config=sound_config,
             priority=priority if priority is not None else SpeechPriority.ANSWER,
+            **playback_options,
         )
 
     async def set_voice(self, voice: Any, errors: list | None = None) -> str:

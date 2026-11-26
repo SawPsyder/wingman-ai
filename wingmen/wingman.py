@@ -1309,6 +1309,7 @@ class Wingman:
         no_interrupt: bool = False,
         sound_config: Optional[SoundConfig] = None,
         priority: SpeechPriority = SpeechPriority.ANSWER,
+        tts_provider=None,
     ) -> bool:
         """Say ``text``. True when it went to the speakers.
 
@@ -1379,7 +1380,8 @@ class Wingman:
             )
             return False
 
-        if not self.tts:
+        provider = tts_provider if tts_provider is not None else self.tts
+        if not provider:
             printr.print(
                 f"No TTS provider configured for wingman '{self.name}'.",
                 LogType.WARNING,
@@ -1392,7 +1394,7 @@ class Wingman:
         try:
             while True:
                 slot.yielded = False
-                await self.tts.play_audio(
+                await provider.play_audio(
                     text=text,
                     sound_config=sound_config,
                     audio_player=self.audio_player,

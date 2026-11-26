@@ -276,3 +276,44 @@ def test_a_spelling_a_skill_adds_is_shown_to_the_user(monkeypatch):
     assert len(shown) == 1
     text, source = shown[0]
     assert "Houston" in text and "Hurston" in text and source == "Bob"
+
+
+def test_temporary_voice_never_changes_a_concurrent_answer(monkeypatch):
+    from services.provider_factory import ProviderFactory
+
+    async def scenario():
+        config = SimpleNamespace(
+            features=SimpleNamespace(tts_provider=TtsProvider.EDGE_TTS),
+            edge_tts=SimpleNamespace(voice="wingman"),
+        )
+        original_provider = object()
+        chatter_provider = object()
+        creating = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def create(factory, errors):
+            assert factory._config.edge_tts.voice == "radio"
+            creating.set()
+            await resume.wait()
+            return chatter_provider
+
+        monkeypatch.setattr(ProviderFactory, "create_tts", create)
+        wingman = SimpleNamespace(
+            config=config, settings=SimpleNamespace(), secret_keeper=None,
+            _shared_providers={}, name="Pilot", tts=original_provider,
+            play_to_user=AsyncMock(return_value=True),
+        )
+        tts = facade.SkillTts(wingman)
+        chatter = asyncio.create_task(tts.speak("Radio line", voice="radio"))
+        await creating.wait()
+        assert config.edge_tts.voice == "wingman"
+        assert wingman.tts is original_provider
+        assert await tts.speak("Answer")
+        assert "tts_provider" not in wingman.play_to_user.call_args.kwargs
+        resume.set()
+        assert await chatter
+        assert wingman.play_to_user.call_args.kwargs["tts_provider"] is chatter_provider
+        assert config.edge_tts.voice == "wingman"
+        assert wingman.tts is original_provider
+
+    asyncio.run(scenario())

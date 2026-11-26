@@ -90,3 +90,17 @@ def test_radio_chatter_does_not_wait_for_a_running_answer(monkeypatch):
     assert _say(wingman, SpeechPriority.BACKGROUND) is False
     assert time.monotonic() - started < 1
     assert wingman.tts.calls == 0
+
+
+def test_a_line_uses_its_own_provider_without_replacing_the_wingmans():
+    from unittest.mock import AsyncMock
+
+    wingman = _wingman()
+    original = wingman.tts
+    temporary = SimpleNamespace(play_audio=AsyncMock())
+    assert asyncio.run(Wingman.play_to_user(
+        wingman, "Radio line", tts_provider=temporary
+    ))
+    temporary.play_audio.assert_awaited_once()
+    assert original.calls == 0
+    assert wingman.tts is original

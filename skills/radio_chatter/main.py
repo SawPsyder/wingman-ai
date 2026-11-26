@@ -14,8 +14,6 @@ from api.interface import (
 from api.enums import (
     LogType,
     WingmanInitializationErrorType,
-    TtsProvider,
-    WingmanProTtsProvider,
     SoundEffect,
     SpeechPriority,
 )
@@ -372,7 +370,6 @@ class RadioChatter(Skill):
         if not voices:
             return
 
-        original_voice_setting = await self._get_original_voice_setting()
         original_sound_config = copy.deepcopy(self.wingman.config.sound)
 
         # copy for volume and effects
@@ -418,19 +415,18 @@ class RadioChatter(Skill):
             voice_index, sound_config = voice_participant_mapping[name]
             voice_setting = voices[voice_index]
 
-            await self._switch_voice(voice_setting)
             if self._get_print_chatter():
                 await self.printr.print_async(
                     text=f"Background radio ({name}): {text}",
                     color=LogType.INFO,
                     source_name=self.wingman.name,
                 )
-            try:
-                spoken = await self.wingman.tts.speak(
-                    text, sound_config=sound_config, priority=SpeechPriority.BACKGROUND
-                )
-            finally:
-                await self._switch_voice(original_voice_setting)
+            spoken = await self.wingman.tts.speak(
+                text,
+                sound_config=sound_config,
+                priority=SpeechPriority.BACKGROUND,
+                voice=voice_setting.voice,
+            )
             if not spoken:
                 # Someone else had something to say. The rest of this
                 # conversation would answer a line nobody heard.
@@ -482,62 +478,3 @@ class RadioChatter(Skill):
                     break
 
         return voice_index
-
-    async def _switch_voice(self, voice_setting: VoiceSelection = None) -> None:
-        """Switch voice to the given voice setting."""
-
-        if not voice_setting:
-            return
-
-        # Cross-provider switching was removed: we can only set a voice that belongs to
-        # the wingman's CURRENT TTS provider. Voices for other providers are skipped
-        # (that participant just keeps the current voice) — chatter still plays.
-        current_provider = self.wingman.config.features.tts_provider
-        if voice_setting.provider != current_provider:
-            if self.settings.debug_mode:
-                self.log.info(
-                    f"Radio: skipping voice for {getattr(voice_setting.provider, 'value', voice_setting.provider)} "
-                    f"(current provider is {getattr(current_provider, 'value', current_provider)})",
-                    server_only=True,
-                )
-            return
-
-        if self.settings.debug_mode:
-            self.log.info(
-                f"Switching radio voice ({getattr(current_provider, 'value', current_provider)})",
-                server_only=True,
-            )
-
-        await self.wingman.tts.set_voice(voice_setting.voice)
-
-    async def _get_original_voice_setting(self) -> None|VoiceSelection:
-        voice_provider = self.wingman.config.features.tts_provider
-        voice_subprovider = None
-        voice = None
-
-        if voice_provider == TtsProvider.EDGE_TTS:
-            voice = self.wingman.config.edge_tts.voice
-        elif voice_provider == TtsProvider.ELEVENLABS:
-            voice = self.wingman.config.elevenlabs.voice
-        elif voice_provider == TtsProvider.XVASYNTH:
-            voice = self.wingman.config.xvasynth.voice
-        elif voice_provider == TtsProvider.OPENAI:
-            voice = self.wingman.config.openai.tts_voice
-        elif voice_provider == TtsProvider.WINGMAN_PRO:
-            voice_subprovider = self.wingman.config.wingman_pro.tts_provider
-            if voice_subprovider == WingmanProTtsProvider.AZURE:
-                voice = self.wingman.config.wingman_pro.azure.voice
-            else:
-                voice = self.wingman.config.inworld.voice_id
-        elif voice_provider == TtsProvider.INWORLD:
-            voice = self.wingman.config.inworld.voice_id
-        elif voice_provider == TtsProvider.POCKET_TTS:
-            voice = self.wingman.config.pocket_tts.voice
-        elif voice_provider == TtsProvider.OPENAI_COMPATIBLE:
-            voice = self.wingman.config.openai_compatible_tts.voice
-        else:
-            return None
-
-        return VoiceSelection(
-            provider=voice_provider, subprovider=voice_subprovider, voice=voice
-        )
